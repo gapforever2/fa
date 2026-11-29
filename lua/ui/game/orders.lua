@@ -142,10 +142,8 @@ end
 
 local function AnimationPanelOrderBehavior(self, modifiers)
     if modifiers and modifiers.Left then
-        local panel = GetAnimationPanelModule()
-        if panel and panel.Toggle then
-            panel.Toggle()
-        end
+        SimCallback({ Func = 'PlayUnitAnimation', Args = { Animation = 'AnimationAction' } }, true)
+        self:SetCheck(false)
     end
 end
 
@@ -1164,7 +1162,7 @@ local defaultOrdersTable = {
     RULEUCC_Capture = {             helpText = "capture",           bitmapId = 'convert',               preferredSlot = 13, behavior = StandardOrderBehavior},
     RULEUCC_Repair = {              helpText = "repair",            bitmapId = 'repair',                preferredSlot = 14, behavior = StandardOrderBehavior},
     RULEUCC_Dock = {                helpText = "dock",              bitmapId = 'dock',                  preferredSlot = 14, behavior = DockOrderBehavior},
-    RULEUCC_AnimationPanel = {      helpText = "AnimationPanel",              bitmapId = 'intel-counter',                  preferredSlot = 13, behavior = AnimationPanelOrderBehavior},
+    RULEUCC_AnimationPanel = {      helpText = "play_animation",    bitmapId = 'intel-counter',         preferredSlot = 9,  behavior = AnimationPanelOrderBehavior},
 
     DroneL = {                      helpText = "drone",             bitmapId = 'unload02',              preferredSlot = 10, behavior = DroneBehavior,               initialStateFunc = DroneInit},
     DroneR = {                      helpText = "drone",             bitmapId = 'unload02',              preferredSlot = 11, behavior = DroneBehavior,               initialStateFunc = DroneInit},
@@ -1676,9 +1674,12 @@ function SetAvailableOrders(availableOrders, availableToggles, newSelection)
     -- Apply any overrides
     ApplyOverrides(standardOrdersTable, newSelection)
 
-    if CanUseAnimationPanel() and newSelection and not table.empty(newSelection) and table.getn(newSelection) == 1
-        and EntityCategoryContains(categories.COMMAND, newSelection[1]) then
-        table.insert(availableOrders, "RULEUCC_AnimationPanel")
+    if newSelection and not table.empty(newSelection) and table.getn(newSelection) == 1 then
+        local selectedBlueprint = newSelection[1]:GetBlueprint()
+        if selectedBlueprint and selectedBlueprint.BlueprintId == 'url0001'
+            and selectedBlueprint.Display and selectedBlueprint.Display.AnimationAction then
+            table.insert(availableOrders, "RULEUCC_AnimationPanel")
+        end
     end
 
     CreateCommonOrders(availableOrders)
