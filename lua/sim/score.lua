@@ -6,6 +6,31 @@ local GameIsOver = false
 ---@alias GameScoreData table<integer, ArmyScoreData>
 ---@type GameScoreData
 local ArmyScore = {}
+local performanceMinute = 0
+
+local function CapturePerformanceMinute()
+    local minute = math.floor(GetGameTimeSeconds() / 60)
+    if minute <= performanceMinute then return end
+    for index, brain in ArmyBrains do
+        local score = ArmyScore[index]
+        if score and score.performance then
+            local income = 0
+            if not brain:IsDefeated() then
+                income = math.max(0, score.resources.massin.rate * 10)
+            end
+            table.insert(score.performance.mass_income, income)
+            table.insert(score.performance.mass_income_active, not brain:IsDefeated())
+        end
+    end
+    performanceMinute = minute
+end
+
+local function PerformanceHistoryThread()
+    while not GameIsOver do
+        WaitSeconds(1)
+        CapturePerformanceMinute()
+    end
+end
 local scoreOption = ScenarioInfo.Options.Score or "no"
 scoreData = {interval = historyInterval, current = ArmyScore, history = {}, focusArmyIndex = 0}
 
@@ -168,6 +193,7 @@ local function ScoreThread()
         if ArmyIsCivilian(index) then continue end
         ---@class ArmyScoreData
         ArmyScore[index] = {
+            performance = {version = 4, mass_income = {}, mass_income_active = {}, duration = 0},
             faction = brain:GetFactionIndex(),
             name = brain.Nickname,
             type = '',
@@ -234,6 +260,7 @@ local function ScoreThread()
     end
 
     ForkThread(ScoreResourcesThread)
+    ForkThread(PerformanceHistoryThread)
     ForkThread(ScoreHistoryThread)
 
     local NextTime = 0
@@ -316,11 +343,13 @@ local function ScoreThread()
 end
 
 local function GameOverScore()
+    CapturePerformanceMinute()
     for index, brain in ArmyBrains do
 
         if ArmyIsCivilian(index) then continue end
 
         local Score = ArmyScore[index]
+        Score.performance.duration = math.floor(GetGameTimeSeconds())
 
         for categoryName, category in categoriesForAchievements do
             Score.units[categoryName] = {kills = 0, built = 0, lost = 0}
@@ -343,11 +372,22 @@ local function GameOverScore()
     end
 end
 
+local scoreDataSynced = false
+
 function init()
     ForkThread(ScoreThread)
     table.insert(GameOverListeners, function()
+        -- Game end can be reported by more than one victory/listener path.
+        if scoreDataSynced then
+            return
+        end
+        scoreDataSynced = true
         GameIsOver = true
-        GameOverScore()
+        -- Achievement collection must not prevent delivery of the final report.
+        local ok, err = pcall(GameOverScore)
+        if not ok then
+            WARN("GameOverScore failed at game end, syncing partial score data: " .. tostring(err))
+        end
         Sync.ScoreAccum = scoreData
         Sync.StatsToSend = ArmyScore
     end)
