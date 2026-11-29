@@ -282,6 +282,7 @@ UnitBlueprint{
             },
             TargetRestrictDisallow = "UNTARGETABLE",
             Turreted = false,
+            RenderFireClock = true,
             WeaponCategory = "Bomb",
         },
         {

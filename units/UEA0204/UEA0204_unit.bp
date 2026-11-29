@@ -255,6 +255,7 @@ UnitBlueprint{
             TargetRestrictDisallow = "UNTARGETABLE, HOVER",
             TurretDualManipulators = false,
             Turreted = false,
+            RenderFireClock = true,
             WeaponCategory = "Anti Navy",
             WeaponRepackTimeout = 0,
             WeaponUnpacks = false,

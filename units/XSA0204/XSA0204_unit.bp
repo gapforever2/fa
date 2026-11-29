@@ -245,6 +245,7 @@ UnitBlueprint{
             },
             TargetRestrictDisallow = "UNTARGETABLE, HOVER",
             Turreted = false,
+            RenderFireClock = true,
             WeaponCategory = "Anti Navy",
         },
         {
