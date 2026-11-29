@@ -1309,6 +1309,7 @@ function SetSlotInfo(slotNum, playerInfo)
         HostUtils.RefreshButtonEnabledness()
     end
     refreshObserverList()
+    if GUI.uiCreated then RefreshLobbySlotLayout() end
 end
 
 function ClearSlotInfo(slotIndex)
@@ -1368,6 +1369,7 @@ function ClearSlotInfo(slotIndex)
     RefreshMapPositionForAllControls(slotIndex)
     Check_Availaible_Color()
     refreshObserverList()
+    if GUI.uiCreated then RefreshLobbySlotLayout() end
 end
 
 function IsColorFree(colorIndex, currentSlotNumber)
@@ -1905,7 +1907,21 @@ local function AssignAutoTeams()
         end
     elseif gameInfo.GameOptions.AutoTeams == 'manual' then
         getTeam = function(playerIndex)
-            return gameInfo.AutoTeams[playerIndex] or 1
+            local assigned = gameInfo.AutoTeams[playerIndex]
+            if assigned and assigned > 1 then return assigned end
+            local count = tonumber(gameInfo.GameOptions.LobbyTeamCount) or 2
+            if count >= 2 then
+                return math.min(count - 1, math.floor((playerIndex - 1) * count / GetNumAvailStartSpots())) + 2
+            end
+            return 1
+        end
+    elseif (tonumber(gameInfo.GameOptions.LobbyTeamCount) or 2) >= 2 then
+        local teamCount = math.min(8, tonumber(gameInfo.GameOptions.LobbyTeamCount) or 2)
+        local availableSlots = GetNumAvailStartSpots()
+
+        getTeam = function(playerIndex)
+            local teamIndex = math.floor((playerIndex - 1) * teamCount / availableSlots)
+            return math.min(teamIndex, teamCount - 1) + 2
         end
     else
         return
@@ -2599,6 +2615,8 @@ local function UpdateGame()
         GUI.autoTeams:SetState(gameInfo.GameOptions.AutoTeams,true)
         Tooltip.DestroyMouseoverDisplay()
     end
+
+    RefreshLobbySlotLayout()
 end
 
 --- Update the game quality display
@@ -2787,6 +2805,329 @@ end
 -- Used for the quick-swap feature
 local playersToSwap = false
 
+-- Lobby-specific copy for the two supported interface languages.
+function LobbyText(english, russian)
+    if string.lower(__language or 'us') == 'ru' then return russian end
+    return english
+end
+
+local LobbySlotLayout = {
+    FullPositions = { 1, 21, 47, 91, 133, 380, 425, 495, 565, 637, 709, 749 },
+    FullWidths = { 20, 20, 45, 45, 241, 40, 62, 59, 59, 62, 62, 51 },
+    TeamPositions = { 1, 70, 390, 390, 94, 24, 350, 310, 390, 434, 434, 440 },
+    TeamWidths = { 20, 20, 46, 0, 210, 42, 36, 36, 0, 0, 0, 21 },
+    Width = 791,
+    TeamWidth = 463,
+    TeamGap = 12,
+    HeaderHeight = 24,
+    RowGap = 5,
+}
+
+-- Use more of a widescreen display instead of keeping the lobby inside the
+-- original 1024x768 canvas. Each value is the extra space on one side.
+local function ApplyLobbySlotColumns(slot, positions, widths, totalWidth)
+    local controls = {
+        slot.slotNumber,
+        slot.KinderCountry,
+        slot.ratingText,
+        slot.numGamesText,
+        slot.name,
+        slot.KinderAvatar,
+        slot.color,
+        slot.faction,
+        slot.team,
+        slot.CPUGroup,
+        slot.pingGroup,
+        slot.ready,
+    }
+
+    LayoutHelpers.SetWidth(slot, totalWidth)
+    slot.SlotBackground.Width:Set(slot.Width)
+    for index, control in controls do
+        LayoutHelpers.SetWidth(control, widths[index])
+        LayoutHelpers.AtLeftIn(control, slot, positions[index])
+    end
+end
+
+local function GetLobbyLayoutTeamCount()
+    local autoTeams = gameInfo.GameOptions.AutoTeams
+    if autoTeams == 'lvsr' or autoTeams == 'tvsb' or autoTeams == 'pvsi' then
+        return 2
+    end
+
+    local configured = tonumber(gameInfo.GameOptions.LobbyTeamCount) or 2
+    configured = math.min(8, math.floor(configured))
+    if configured >= 1 then
+        return configured
+    end
+
+    local usedTeams = {}
+    local usedTeamCount = 0
+    for slotIndex = 1, numOpenSlots do
+        local player = gameInfo.PlayerOptions[slotIndex]
+        if player and player.Team and player.Team > 1 and not usedTeams[player.Team] then
+            usedTeams[player.Team] = true
+            usedTeamCount = usedTeamCount + 1
+        end
+    end
+
+    if usedTeamCount >= 2 and usedTeamCount <= 8 then
+        return usedTeamCount
+    end
+
+    return 0
+end
+
+local function GetLobbySlotTeam(slotIndex, teamCount)
+    local autoTeams = gameInfo.GameOptions.AutoTeams
+    if autoTeams == 'pvsi' then
+        if math.mod(slotIndex, 2) == 1 then
+            return 1
+        end
+        return 2
+    elseif autoTeams == 'lvsr' and GUI.mapView.startPositions[slotIndex] then
+        local middle = GUI.mapView.Left() + GUI.mapView.Width() / 2
+        if GUI.mapView.startPositions[slotIndex].Left() < middle then
+            return 1
+        end
+        return 2
+    elseif autoTeams == 'tvsb' and GUI.mapView.startPositions[slotIndex] then
+        local middle = GUI.mapView.Top() + GUI.mapView.Height() / 2
+        if GUI.mapView.startPositions[slotIndex].Top() < middle then
+            return 1
+        end
+        return 2
+    end
+
+    if autoTeams == 'manual' and gameInfo.AutoTeams[slotIndex] and gameInfo.AutoTeams[slotIndex] > 1 then
+        return math.min(teamCount, gameInfo.AutoTeams[slotIndex] - 1)
+    end
+
+    local teamIndex = math.floor((slotIndex - 1) * teamCount / numOpenSlots)
+    return math.min(teamIndex, teamCount - 1) + 1
+end
+
+local function HideLobbyTeamHeaders()
+    if GUI.slotTeamHeaders then
+        for _, header in GUI.slotTeamHeaders do
+            header:Hide()
+        end
+    end
+end
+
+local function RestoreLobbySlotList()
+    HideLobbyTeamHeaders()
+    GUI.labelGroup:Show()
+
+    for slotIndex = 1, LobbyComm.maxPlayerSlots do
+        local slot = GUI.slots[slotIndex]
+        ApplyLobbySlotColumns(slot, LobbySlotLayout.FullPositions, LobbySlotLayout.FullWidths, LobbySlotLayout.Width)
+        if slot.standardHeight then slot.Height:Set(slot.standardHeight) end
+        slot.SlotBackground.Height:Set(slot.Height)
+        LayoutHelpers.SetHeight(slot.KinderAvatar, 20)
+
+        if slotIndex <= numOpenSlots then
+            slot:Show()
+            slot.SlotBackground:Show()
+        else
+            slot:Hide()
+            slot.SlotBackground:Hide()
+        end
+
+        if gameInfo.PlayerOptions[slotIndex] then
+            slot.numGamesText:Show()
+            slot.team:Show()
+            if gameInfo.PlayerOptions[slotIndex].Avatar then
+                slot.KinderAvatar:Show()
+            else
+                slot.KinderAvatar:Hide()
+            end
+        else
+            slot:HideControls()
+        end
+
+        if slotIndex == 1 then
+            LayoutHelpers.Below(slot, GUI.labelGroup)
+        else
+            LayoutHelpers.Below(slot, GUI.slots[slotIndex - 1], 3)
+        end
+    end
+end
+
+RefreshLobbySlotLayout = function()
+    if not GUI.uiCreated or not GUI.slots or not GUI.slotTeamHeaders then
+        return
+    end
+
+    if not GUI.slotLayoutInitialized then
+        GUI.slotLayoutInitialized = true
+        if lobbyComm:IsHost() then
+            SetGameOptions({LobbyTeamCount = 2, AutoTeams = 'pvsi'}, true)
+            AssignAutoTeams()
+        end
+    end
+
+    local teamCount = GetLobbyLayoutTeamCount()
+    local teamWidth = LobbySlotLayout.TeamWidth + (GUI.lobbyPlayerWidthExtra or 0)
+    local teamLeft = -158 - (GUI.lobbyLeftExtra or 0)
+    if GUI.TeamCountSelector then GUI.TeamCountSelector:SetItem(teamCount + 1) end
+    -- FFA uses the same player cards; these two columns are only visual groups.
+    local freeForAll = teamCount < 2
+    if freeForAll then teamCount = 2 end
+
+    local teams = {}
+    for teamIndex = 1, teamCount do
+        teams[teamIndex] = {}
+    end
+    for slotIndex = 1, numOpenSlots do
+        local column = GetLobbySlotTeam(slotIndex, teamCount)
+        if freeForAll then
+            column = slotIndex <= math.ceil(numOpenSlots / 2) and 1 or 2
+        end
+        table.insert(teams[column], slotIndex)
+    end
+
+    GUI.labelGroup:Hide()
+    HideLobbyTeamHeaders()
+    for slotIndex = 1, LobbyComm.maxPlayerSlots do
+        GUI.slots[slotIndex]:Hide()
+        GUI.slots[slotIndex].SlotBackground:Hide()
+    end
+
+    local pairRows = math.ceil(teamCount / 2)
+    local visibleSlotRows = 0
+    for pairIndex = 1, pairRows do
+        local leftCount = table.getn(teams[pairIndex * 2 - 1])
+        local rightTeam = teams[pairIndex * 2]
+        local rightCount = rightTeam and table.getn(rightTeam) or 0
+        visibleSlotRows = visibleSlotRows + math.max(leftCount, rightCount)
+    end
+
+    -- Keep the chat fixed. Player rows become more compact only when several
+    -- pairs of teams must share the space above it.
+    local slotAreaTop = 5
+    local slotAreaBottom = 389
+    local slotPitch = math.min(60, math.floor(
+        (slotAreaBottom - slotAreaTop - pairRows * LobbySlotLayout.HeaderHeight
+            - math.max(0, pairRows - 1) * LobbySlotLayout.RowGap)
+        / math.max(1, visibleSlotRows)
+    ))
+    local slotHeight = math.max(30, slotPitch - 4)
+
+    local function PlaceTeam(teamIndex, left, top)
+        local header = GUI.slotTeamHeaders[teamIndex]
+        if freeForAll then
+            if teamIndex == 1 then
+                LayoutHelpers.SetWidth(header, teamWidth * 2 + LobbySlotLayout.TeamGap)
+                header.label:SetText('FFA')
+                LayoutHelpers.AtLeftTopIn(header, GUI.playerPanel, teamLeft, top)
+                header:Show()
+            else
+                header:Hide()
+            end
+        else
+            LayoutHelpers.SetWidth(header, teamWidth)
+            header.label:SetText(LOC("<LOC lobui_0096>Team") .. " " .. tostring(teamIndex))
+            LayoutHelpers.AtLeftTopIn(header, GUI.playerPanel, left, top)
+            header:Show()
+        end
+
+        local teamSlots = teams[teamIndex]
+        for rowIndex, slotIndex in teamSlots do
+            local slot = GUI.slots[slotIndex]
+            local flagColumnLeft = teamWidth - 250
+            local choiceColumnLeft = teamWidth - 145
+            local nameWidth = math.max(105, flagColumnLeft - 106)
+            local lowerRowTop = math.max(14, slotHeight - 25)
+            if not slot.standardHeight then slot.standardHeight = slot.Height() end
+            LayoutHelpers.SetHeight(slot, slotHeight)
+            slot.SlotBackground.Height:Set(slot.Height)
+            ApplyLobbySlotColumns(slot, LobbySlotLayout.TeamPositions, LobbySlotLayout.TeamWidths, teamWidth)
+            LayoutHelpers.SetDimensions(slot.KinderAvatar, slotHeight - 4, slotHeight - 4)
+            LayoutHelpers.AtTopIn(slot.KinderAvatar, slot, 2)
+            if not slot.avatarFrame then
+                slot.avatarFrame = UIUtil.CreateBitmapColor(slot, 'FF89999F')
+                slot.avatarInset = UIUtil.CreateBitmapColor(slot, 'FF172126')
+                LayoutHelpers.DepthUnderParent(slot.avatarFrame, slot.KinderAvatar, 2)
+                LayoutHelpers.DepthUnderParent(slot.avatarInset, slot.KinderAvatar, 1)
+                slot.avatarFrame:DisableHitTest()
+                slot.avatarInset:DisableHitTest()
+                slot.avatarFrame.Left:Set(function() return slot.KinderAvatar.Left() - LayoutHelpers.ScaleNumber(2) end)
+                slot.avatarFrame.Top:Set(function() return slot.KinderAvatar.Top() - LayoutHelpers.ScaleNumber(2) end)
+                slot.avatarFrame.Width:Set(function() return slot.KinderAvatar.Width() + LayoutHelpers.ScaleNumber(4) end)
+                slot.avatarFrame.Height:Set(function() return slot.KinderAvatar.Height() + LayoutHelpers.ScaleNumber(4) end)
+                LayoutHelpers.AtLeftTopIn(slot.avatarInset, slot.KinderAvatar)
+                slot.avatarInset.Width:Set(slot.KinderAvatar.Width)
+                slot.avatarInset.Height:Set(slot.KinderAvatar.Height)
+            end
+            LayoutHelpers.AtLeftTopIn(slot, GUI.playerPanel, left, top + LobbySlotLayout.HeaderHeight + (rowIndex - 1) * slotPitch)
+            slot:Show()
+            slot.SlotBackground:Show()
+            LayoutHelpers.AtLeftTopIn(slot.name, slot, 94, math.max(3, math.floor(slotHeight * 0.12)))
+            LayoutHelpers.SetWidth(slot.name, nameWidth)
+            LayoutHelpers.SetDimensions(slot.KinderCountry, 36, 20)
+            LayoutHelpers.AtLeftTopIn(slot.KinderCountry, slot, flagColumnLeft + 27, math.max(3, math.floor(slotHeight * 0.12)))
+            LayoutHelpers.SetWidth(slot.color, 90)
+            LayoutHelpers.SetWidth(slot.faction, 90)
+            LayoutHelpers.SetWidth(slot.team, 90)
+            LayoutHelpers.AtLeftTopIn(slot.color, slot, choiceColumnLeft, math.max(2, math.floor(slotHeight * 0.10)))
+            LayoutHelpers.AtLeftTopIn(slot.faction, slot, choiceColumnLeft, lowerRowTop)
+            LayoutHelpers.AtLeftTopIn(slot.team, slot, flagColumnLeft, lowerRowTop)
+            LayoutHelpers.AtLeftIn(slot.ready, slot, teamWidth - 36)
+            LayoutHelpers.AtVerticalCenterIn(slot.ready, slot)
+            LayoutHelpers.AtLeftTopIn(slot.ratingText, slot, 94, slotHeight - 21)
+            LayoutHelpers.SetDimensions(slot.CPUGroup, math.max(62, flagColumnLeft - 134), 16)
+            LayoutHelpers.SetDimensions(slot.pingGroup, 62, 16)
+            LayoutHelpers.AtLeftTopIn(slot.CPUGroup, slot, 124, slotHeight - 21)
+            LayoutHelpers.AtLeftTopIn(slot.pingGroup, slot, flagColumnLeft - 65, slotHeight - 21)
+            if not slot.cpuCaption then
+                slot.cpuCaption = UIUtil.CreateText(slot, LobbyText('CPU', 'ЦП'), 11, UIUtil.bodyFont)
+                slot.pingCaption = UIUtil.CreateText(slot, LobbyText('Ping', 'Пинг'), 11, UIUtil.bodyFont)
+                LayoutHelpers.AtLeftTopIn(slot.cpuCaption, slot, 94, slotHeight - 22)
+                LayoutHelpers.AtLeftTopIn(slot.pingCaption, slot, flagColumnLeft - 99, slotHeight - 22)
+            end
+            if not gameInfo.PlayerOptions[slotIndex] then
+                slot:HideControls()
+            else
+                local player = gameInfo.PlayerOptions[slotIndex]
+                slot.KinderCountry:Show()
+                UIUtil.setVisible(slot.ready, player.Human and not singlePlayer)
+            end
+            slot.numGamesText:Hide()
+            local player = gameInfo.PlayerOptions[slotIndex]
+            UIUtil.setVisible(slot.KinderAvatar, player and player.Avatar and player.Avatar ~= '')
+            slot.avatarFrame:Show()
+            slot.avatarInset:Show()
+            local occupied = player ~= nil
+            local human = occupied and player.Human
+            UIUtil.setVisible(slot.team, occupied and not freeForAll)
+            UIUtil.setVisible(slot.cpuCaption, human)
+            UIUtil.setVisible(slot.pingCaption, false)
+            UIUtil.setVisible(slot.CPUGroup, human)
+            UIUtil.setVisible(slot.pingGroup, false)
+            -- The second line is reserved for diagnostics, not an overlapping rating.
+            slot.ratingText:Hide()
+            if human then SetSlotCPUBar(slotIndex, player) end
+        end
+
+        return LobbySlotLayout.HeaderHeight + table.getn(teamSlots) * slotPitch
+    end
+
+    local top = slotAreaTop
+    local pairCount = math.floor(teamCount / 2)
+    for pairIndex = 1, pairCount do
+        local leftTeam = pairIndex * 2 - 1
+        local rightTeam = pairIndex * 2
+        local leftHeight = PlaceTeam(leftTeam, teamLeft, top)
+        local rightHeight = PlaceTeam(rightTeam, teamLeft + teamWidth + LobbySlotLayout.TeamGap, top)
+        top = top + math.max(leftHeight, rightHeight) + LobbySlotLayout.RowGap
+    end
+
+    if math.mod(teamCount, 2) == 1 then
+        top = top + PlaceTeam(teamCount, 506 - math.floor(teamWidth / 2), top)
+    end
+end
+
 -- set up player "slots" which is the line representing a player and player specific options
 function CreateSlotsUI(makeLabel)
     local Combo = import("/lua/ui/controls/combo.lua").Combo
@@ -2800,9 +3141,15 @@ function CreateSlotsUI(makeLabel)
 
     local labelGroup = ColumnLayout(GUI.playerPanel, COLUMN_POSITIONS, COLUMN_WIDTHS)
 
+    -- ColumnLayout positions children but does not reparent them. Labels must belong
+    -- to this group so hiding the FFA heading also hides every column caption.
+    makeLabel = function(text, size)
+        return UIUtil.CreateText(labelGroup, text, size, 'Arial Gras', true)
+    end
+
     GUI.labelGroup = labelGroup
     LayoutHelpers.SetDimensions(labelGroup, 791, 21)
-    LayoutHelpers.AtLeftTopIn(labelGroup, GUI.playerPanel, 5, 5)
+    LayoutHelpers.AtLeftTopIn(labelGroup, GUI.playerPanel, 5, 35)
 
     local slotLabel = makeLabel("--", 14)
     labelGroup:AddChild(slotLabel)
@@ -2819,7 +3166,7 @@ function CreateSlotsUI(makeLabel)
     local nameLabel = makeLabel(LOC("<LOC NICKNAME>Nickname"), 14)
     labelGroup:AddChild(nameLabel)
 
-    local avatarLabel = makeLabel(("Avatar"), 14)
+    local avatarLabel = makeLabel(LobbyText('Avatar', 'Аватар'), 14)
     labelGroup:AddChild(avatarLabel)
 
     local colorLabel = makeLabel(("<LOC lobui_0214>Color"), 14)
@@ -2831,11 +3178,35 @@ function CreateSlotsUI(makeLabel)
     local teamLabel = makeLabel(LOC("<LOC lobui_0216>Team"), 14)
     labelGroup:AddChild(teamLabel)
 
-    labelGroup:AddChild(makeLabel(LOC("<LOC lobui_0450>CPU"), 14))
+    labelGroup:AddChild(makeLabel(LobbyText('CPU', 'ЦП'), 14))
 
     if not singlePlayer then
         labelGroup:AddChild(makeLabel(LOC("<LOC lobui_0451>Ping"), 14))
         labelGroup:AddChild(makeLabel(LOC("<LOC lobui_0218>Ready"), 14))
+    end
+
+    GUI.slotTeamHeaders = {}
+    for teamIndex = 1, 8 do
+        local header = Group(GUI.playerPanel, "slotTeamHeader" .. tostring(teamIndex))
+        LayoutHelpers.SetDimensions(header, LobbySlotLayout.TeamWidth, LobbySlotLayout.HeaderHeight)
+        header.background = UIUtil.CreateBitmapColor(header, "E018242C")
+        LayoutHelpers.FillParent(header.background, header)
+        header.topLine = UIUtil.CreateBitmapColor(header, "FF536E78")
+        LayoutHelpers.AtTopIn(header.topLine, header)
+        LayoutHelpers.FillHorizontally(header.topLine, header)
+        LayoutHelpers.SetHeight(header.topLine, 1)
+        header.bottomLine = UIUtil.CreateBitmapColor(header, "FF0A1115")
+        LayoutHelpers.AtBottomIn(header.bottomLine, header)
+        LayoutHelpers.FillHorizontally(header.bottomLine, header)
+        LayoutHelpers.SetHeight(header.bottomLine, 1)
+        header.label = UIUtil.CreateText(header, "", 16, 'Arial Gras', true)
+        header.label:SetColor("FFFFFFFF")
+        header.label:SetDropShadow(true)
+        LayoutHelpers.AtHorizontalCenterIn(header.label, header)
+        LayoutHelpers.AtVerticalCenterIn(header.label, header)
+        header:DisableHitTest(true)
+        header:Hide()
+        GUI.slotTeamHeaders[teamIndex] = header
     end
 
     for i = 1, LobbyComm.maxPlayerSlots do
@@ -3146,6 +3517,15 @@ function CreateUI(maxPlayers)
     ---------------------------------------------------------------------------
     -- Set up main control panels
     ---------------------------------------------------------------------------
+    -- The stock lobby is 1024 logical pixels wide. On wider screens, spend the
+    -- additional width only on the player cards and map. At 1024 or below all
+    -- values stay at their original size, so the layout remains fully visible.
+    GUI.lobbyExtraWidth = math.max(0, LayoutHelpers.InvScaleNumber(GUI.Width()) - 1024)
+    GUI.lobbyLeftExtra = math.min(160, math.max(0, math.floor(GUI.lobbyExtraWidth / 2) - 176))
+    GUI.lobbyRightExtra = math.min(280, math.max(0, math.floor(GUI.lobbyExtraWidth / 2) - 24))
+    GUI.lobbyMapExtra = math.min(120, math.floor((GUI.lobbyLeftExtra + GUI.lobbyRightExtra) / 4))
+    GUI.lobbyPlayerWidthExtra = math.floor((GUI.lobbyLeftExtra + GUI.lobbyRightExtra - GUI.lobbyMapExtra) / 2)
+
     GUI.panel = Bitmap(GUI, UIUtil.SkinnableFile("/scx_menu/lan-game-lobby/lobby.dds"))
     LayoutHelpers.AtCenterIn(GUI.panel, GUI)
     GUI.panelWideLeft = Bitmap(GUI, UIUtil.SkinnableFile('/scx_menu/lan-game-lobby/wide.dds'))
@@ -3271,8 +3651,8 @@ function CreateUI(maxPlayers)
 
     -- Chat
     GUI.chatPanel = Group(GUI.panel, "chatPanel")
-    LayoutHelpers.AtLeftTopIn(GUI.chatPanel, GUI.panel, 11, 459)
-    LayoutHelpers.SetWidth(GUI.chatPanel, 478)
+    LayoutHelpers.AtLeftTopIn(GUI.chatPanel, GUI.panel, -152, 459)
+    LayoutHelpers.SetWidth(GUI.chatPanel, 641)
     LayoutHelpers.SetHeight(GUI.chatPanel, 245)
     UIUtil.SurroundWithBorder(GUI.chatPanel, '/scx_menu/lan-game-lobby/frame/')
 
@@ -3298,7 +3678,9 @@ function CreateUI(maxPlayers)
         GUI.AIClearButton.Width:Set(GUI.AIFillButton.Width)
         GUI.AIClearButton.Height:Set(GUI.AIFillButton.Height)
         LayoutHelpers.RightOf(GUI.AIClearButton, GUI.AIFillButton, -19)
-        GUI.TeamCountSelector = Combo.BitmapCombo(GUI.AIClearButton, teamIcons, 1, false, nil, "UI_Tab_Rollover_01", "UI_Tab_Click_01")
+        local initialTeamCount = tonumber(gameInfo.GameOptions.LobbyTeamCount) or 2
+        local initialTeamCountIndex = math.max(1, math.min(9, initialTeamCount + 1))
+        GUI.TeamCountSelector = Combo.BitmapCombo(GUI.AIClearButton, teamIcons, initialTeamCountIndex, false, nil, "UI_Tab_Rollover_01", "UI_Tab_Click_01")
         LayoutHelpers.SetWidth(GUI.TeamCountSelector, 44)
         LayoutHelpers.AtTopIn(GUI.TeamCountSelector, GUI.AIClearButton, 5)
         LayoutHelpers.AtRightIn(GUI.TeamCountSelector, GUI.AIFillPanel, 8)
@@ -3334,41 +3716,28 @@ function CreateUI(maxPlayers)
           ChangedSlots = {}
         end
         GUI.TeamCountSelector.OnClick = function(Self, Index, Text)
-          local OccupiedSlots = 0
-          local AvailStartSpots = GetNumAvailStartSpots()
-          for Slot = 1, AvailStartSpots do
-            if gameInfo.PlayerOptions[Slot] ~= nil then
-              OccupiedSlots = OccupiedSlots + 1
-            end
-          end
-          local PlayersPerTeam = 0
-          if Index > 1 then
-            PlayersPerTeam = math.floor(OccupiedSlots / (Index - 1))
-          end
-          local AssignedTeam = 2
-          local Counter = 0
-          for Slot = 1, AvailStartSpots do
-            if gameInfo.PlayerOptions[Slot] then
-              if AssignedTeam > Index then
-                SetPlayerOption(Slot, 'Team', 1, true)
-              else
-                SetPlayerOption(Slot, 'Team', AssignedTeam, true)
-                Counter = Counter + 1
-                if Counter >= PlayersPerTeam then
-                  AssignedTeam = AssignedTeam + 1
-                  Counter = 0
-                end
+          local teamCount = Index - 1
+          SetGameOption('AutoTeams', 'none', true)
+          SetGameOption('LobbyTeamCount', teamCount, true)
+
+          if teamCount >= 2 then
+              AssignAutoTeams()
+          else
+              for slotIndex = 1, GetNumAvailStartSpots() do
+                  if gameInfo.PlayerOptions[slotIndex] then
+                      SetPlayerOption(slotIndex, 'Team', 1, true)
+                  end
               end
-              SetSlotInfo(Slot, gameInfo.PlayerOptions[Slot])
-            end
           end
+
+          UpdateGame()
         end
     end
 
     -- Map Preview
     GUI.mapPanel = Group(GUI.panel, "mapPanel")
-    LayoutHelpers.AtLeftTopIn(GUI.mapPanel, GUI.panel, 813, 88)
-    LayoutHelpers.SetDimensions(GUI.mapPanel, 198, 198)
+    LayoutHelpers.AtLeftTopIn(GUI.mapPanel, GUI.panel, 813 + GUI.lobbyRightExtra - GUI.lobbyMapExtra, 88 - math.floor(GUI.lobbyMapExtra / 2))
+    LayoutHelpers.SetDimensions(GUI.mapPanel, 198 + GUI.lobbyMapExtra, 198 + GUI.lobbyMapExtra)
     LayoutHelpers.DepthOverParent(GUI.mapPanel, GUI.panel, 2)
     UIUtil.SurroundWithBorder(GUI.mapPanel, '/scx_menu/lan-game-lobby/frame/')
 
@@ -3384,7 +3753,7 @@ function CreateUI(maxPlayers)
     Tooltip.AddControlTooltip(GUI.mapPanel, tooltipText)
 
     GUI.optionsPanel = Group(GUI.panel, "optionsPanel") -- ORANGE Square in Screenshoot
-    LayoutHelpers.AtLeftTopIn(GUI.optionsPanel, GUI.panel, 813, 325)
+    LayoutHelpers.AtLeftTopIn(GUI.optionsPanel, GUI.panel, 813 + GUI.lobbyRightExtra, 325 + math.ceil(GUI.lobbyMapExtra / 2))
     LayoutHelpers.SetDimensions(GUI.optionsPanel, 198, 337)
     LayoutHelpers.DepthOverParent(GUI.optionsPanel, GUI.panel, 2)
     UIUtil.SurroundWithBorder(GUI.optionsPanel, '/scx_menu/lan-game-lobby/frame/')
@@ -3392,7 +3761,7 @@ function CreateUI(maxPlayers)
     ---------------------------------------------------------------------------
     -- set up map panel
     ---------------------------------------------------------------------------
-    GUI.mapView = ResourceMapPreview(GUI.mapPanel, 200, 3, 5)
+    GUI.mapView = ResourceMapPreview(GUI.mapPanel, 200 + GUI.lobbyMapExtra, 3, 5)
     LayoutHelpers.AtLeftTopIn(GUI.mapView, GUI.mapPanel, -1, -1)
     LayoutHelpers.DepthOverParent(GUI.mapView, GUI.mapPanel, -1)
 
@@ -3444,7 +3813,7 @@ function CreateUI(maxPlayers)
 
     -- Discord GAF
     GUI.patchnotesButton = UIUtil.CreateButtonWithDropshadow(GUI.panel, '/Button/medium/', "<LOC _DiscordGaf>Discord GAF")
-    Tooltip.AddButtonTooltip(GUI.patchnotesButton, {text=LOC("Discord GAF"), body=LOC("Официальный дискорд GAPForever")})
+    Tooltip.AddButtonTooltip(GUI.patchnotesButton, {text='Discord GAF', body=LobbyText('Official GAPForever Discord', 'Официальный Discord GAPForever')})
     LayoutHelpers.AtBottomIn(GUI.patchnotesButton, GUI.optionsPanel, -51)
     LayoutHelpers.AtHorizontalCenterIn(GUI.patchnotesButton, GUI.optionsPanel, -55)
     GUI.patchnotesButton.OnClick = function(self, event)
@@ -4920,7 +5289,17 @@ function RefreshOptionDisplayData(scenarioInfo)
         end
     end
 
-    local description = "No mods enabled."
+    if string.lower(__language or 'us') == 'ru' then
+        if modNum > 0 and modNumUI > 0 then
+            modStr = 'Игровые: ' .. modNum .. ' / интерфейс: ' .. modNumUI
+        elseif modNum > 0 then
+            modStr = 'Игровые моды: ' .. modNum
+        elseif modNumUI > 0 then
+            modStr = 'Моды интерфейса: ' .. modNumUI
+        end
+    end
+
+    local description = LobbyText('No mods enabled.', 'Модификации не включены.')
 
     if modNum + modNumUI > 0 then
         description = ""
@@ -6766,7 +7145,7 @@ function CreateUI_Faction_Selector(lastFaction)
 
     local factionSelector = RadioButton(GUI.panel, "/factionselector/", buttons, lastFaction, true)
     GUI.factionSelector = factionSelector
-    LayoutHelpers.AtLeftTopIn(factionSelector, GUI.panel, 407, 20)
+    LayoutHelpers.AtLeftTopIn(factionSelector, GUI.panel, 407, -15)
     factionSelector.OnChoose = function(self, targetFaction, key)
         local localSlot = FindSlotForID(localPlayerID)
         local slotFactionIndex = GetSlotFactionIndex(targetFaction)
