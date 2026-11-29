@@ -1,0 +1,68 @@
+name: GAF - Prepare balance candidate
+run-name: gaf-candidate-${{ inputs.request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: Server-issued release request UUID
+        required: true
+        type: string
+      source_ref:
+        description: Source branch, tag or commit (chat dispatches a resolved commit SHA)
+        required: true
+        type: string
+      channel:
+        description: Target balance
+        required: true
+        type: choice
+        options: [fafbeta, faf]
+      archives:
+        description: Game folders, comma separated (for example lua,units,projectiles)
+        required: true
+        default: lua,units
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout workflow tooling
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: tooling
+          persist-credentials: false
+      - name: Fetch requested game revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.source_ref }}
+          path: source
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Build immutable candidate from committed blobs
+        env:
+          GAF_TARGET_CHANNEL: ${{ inputs.channel }}
+          GAF_ARCHIVES: ${{ inputs.archives }}
+        run: >-
+          python3 -I tooling/.github/workflows/scripts/python/gaf_candidate.py
+          --repository source --commit HEAD --channel "$GAF_TARGET_CHANNEL"
+          --archives "$GAF_ARCHIVES" --output candidate
+      - name: Retain candidate for server-side review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gaf-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Report result
+        run: |
+          echo '### GAF candidate prepared' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Publication requires the server-side quorum. This workflow has no production credentials.' >> "$GITHUB_STEP_SUMMARY"
+          cat candidate/candidate.json >> "$GITHUB_STEP_SUMMARY"
