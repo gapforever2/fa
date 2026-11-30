@@ -164,11 +164,30 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
         self.LocalPeerId = "-2"
         self.LocalPlayerName = "Charlie"
         self.PlayerCount = self:GetCommandLineArgumentNumber("/players", 2)
+        -- A server session sends the same launch snapshot over its authenticated
+        -- game connection. Existing Java clients need no extra command-line args.
+        self.ServerConfig = rawget(_G, 'ServerLobbySession') and rawget(_G, 'ServerLobbyConfig')
+        if type(self.ServerConfig) != 'table' then
+            self.ServerConfig = false
+        else
+            self.PlayerCount = 0
+            for _, player in pairs(self.ServerConfig.PlayerOptions) do
+                if player.Human then
+                    self.PlayerCount = self.PlayerCount + 1
+                end
+            end
+        end
         self.HostID = "-2"
 
         self.GameMods = {}
         self.GameOptions = self:CreateLocalGameOptions()
-        self.IsGafAutohost = self.GameOptions.GAFExpectedPlayer1 != nil
+        self.IsGafAutohost = self.ServerConfig != false
+        for key, value in pairs(self.GameOptions) do
+            if type(key) == 'string' and string.match(key, '^GAFExpectedPlayer%d+$') and value then
+                self.IsGafAutohost = true
+                break
+            end
+        end
         if self.IsGafAutohost then
             -- Teams and mirrored roles are already chosen by the server and
             -- shown in the loading preview. Keep those positions at launch.
@@ -183,7 +202,7 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
             end)
         end
         self.ConnectionTimeoutSeconds = tonumber(self.GameOptions.GAFAutolobbyConnectTimeout)
-            or (self.GameOptions.GAFExpectedPlayer1 and 90)
+            or (self.IsGafAutohost and 90)
         self.ConnectionDeadlineSeconds = self.ConnectionTimeoutSeconds
             and (GetSystemTimeSeconds() + self.ConnectionTimeoutSeconds)
         self.GameOptions.GAFAutolobbyConnectTimeout = nil
@@ -233,6 +252,15 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
     ---@param self UIAutolobbyCommunications
     ---@return UIAutolobbyPlayer
     CreateLocalPlayer = function(self)
+        if self.ServerConfig then
+            local uid = rawget(_G, 'ServerLobbyUid')
+            for _, player in pairs(self.ServerConfig.PlayerOptions) do
+                if player.Human and tonumber(player.OwnerID) == uid then
+                    return table.deepcopy(player)
+                end
+            end
+            error('Server autolobby has no seat for this player')
+        end
         ---@type UIAutolobbyPlayer
         local info = {}
 
@@ -343,8 +371,10 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
             Unranked = 'No',
         }
 
-        -- process game options from the command line
-        for name, value in self:GetCommandLineArgumentArray("/gameoptions") do
+        -- Server settings take precedence over CLI data from any client version.
+        local supplied = self.ServerConfig and table.deepcopy(self.ServerConfig.GameOptions)
+            or self:GetCommandLineArgumentArray("/gameoptions")
+        for name, value in supplied do
             if name and value then
                 options[name] = value
             else
@@ -364,8 +394,29 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
     ---@return UIAutolobbyPlayer[]
     CreateExpectedPlayers = function(self, gameOptions)
         local players = {}
+        if self.ServerConfig then
+            for spot, player in pairs(self.ServerConfig.PlayerOptions) do
+                if player.Human then
+                    local expected = table.deepcopy(player)
+                    expected.OwnerID = nil
+                    expected.Expected = true
+                    players[spot] = expected
+                end
+            end
+            return players
+        end
 
-        for spot = 1, self.PlayerCount do
+        local spots = {}
+        for key in pairs(gameOptions) do
+            if type(key) == 'string' then
+                local spot = tonumber(string.match(key, '^GAFExpectedPlayer(%d+)$'))
+                if spot then
+                    table.insert(spots, spot)
+                end
+            end
+        end
+        table.sort(spots)
+        for _, spot in ipairs(spots) do
             local playerKey = "GAFExpectedPlayer" .. spot
             local factionKey = "GAFExpectedFaction" .. spot
             local teamKey = "GAFExpectedTeam" .. spot
@@ -416,9 +467,9 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
         local connections = {}
 
         -- initial setup
-        for y = 1, self.PlayerCount do
+        for y in pairs(playerOptions) do
             connections[y] = {}
-            for x = 1, self.PlayerCount do
+            for x in pairs(playerOptions) do
                 connections[y][x] = false
             end
         end
@@ -431,7 +482,7 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
 
                 -- connection works both ways
                 if peerIdNumber and peerConnectedToIdNumber then
-                    if peerIdNumber > self.PlayerCount or peerConnectedToIdNumber > self.PlayerCount then
+                    if not connections[peerIdNumber] or connections[peerConnectedToIdNumber] == nil then
                         self:DebugWarn("Invalid peer id", peerIdNumber, peerConnectedToIdNumber)
                     else
                         connections[peerIdNumber][peerConnectedToIdNumber] = true
@@ -466,16 +517,13 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
     ---@return boolean[][]
     CreateOwnershipMatrix = function(self, playerCount, localIndex)
         local output = {}
-        for y = 1, playerCount do
+        -- PlayerOptions is keyed by map start spot, which may contain gaps.
+        -- Keep the same keys as connection statuses and the team display.
+        for y in pairs(self.PlayerOptions) do
             output[y] = {}
-            for x = 1, playerCount do
-                output[y][x] = false
+            for x in pairs(self.PlayerOptions) do
+                output[y][x] = y == localIndex or x == localIndex
             end
-        end
-
-        for k = 1, playerCount do
-            output[localIndex][k] = true
-            output[k][localIndex] = true
         end
         return output
     end,

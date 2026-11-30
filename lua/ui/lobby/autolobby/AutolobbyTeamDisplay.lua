@@ -350,7 +350,12 @@ local AutolobbyTeamDisplay = Class(Group) {
 
         local teamIds = {}
         local seenTeams = {}
-        for spot = 1, self.PlayerCount do
+        local slots = {}
+        for spot in pairs(playerOptions) do
+            table.insert(slots, spot)
+        end
+        table.sort(slots)
+        for _, spot in ipairs(slots) do
             local options = playerOptions[spot]
             if options then
                 local team = tonumber(options.Team) or 1
@@ -367,7 +372,7 @@ local AutolobbyTeamDisplay = Class(Group) {
         local leftIndex = 0
         local rightIndex = 0
 
-        for spot = 1, self.PlayerCount do
+        for _, spot in ipairs(slots) do
             local options = playerOptions[spot]
             if options then
                 local team = tonumber(options.Team) or leftTeam

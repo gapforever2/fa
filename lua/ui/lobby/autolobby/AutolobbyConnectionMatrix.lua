@@ -40,6 +40,10 @@ local AutolobbyConnectionMatrix = Class(Group) {
         Group.__init(self, parent, "AutolobbyConnectionMatrix")
 
         self.PlayerCount = playerCount
+        self.SlotRows = {}
+        for index = 1, playerCount do
+            self.SlotRows[index] = index
+        end
 
         self.Border = UIUtil.SurroundWithBorder(self, '/scx_menu/lan-game-lobby/frame/')
         self.Background = UIUtil.CreateBitmapColor(self, '99000000')
@@ -100,7 +104,8 @@ local AutolobbyConnectionMatrix = Class(Group) {
         for y, connectionRow in ownershipMatrix do
             for x, isOwned in connectionRow do
                 ---@type UIAutolobbyConnectionMatrixDot
-                local dot = self.Elements[y][x]
+                local row = self.Elements[self.SlotRows[y]]
+                local dot = row and row[self.SlotRows[x]]
                 if dot and y ~= x then
                     dot:SetOwnership(isOwned)
                 end
@@ -114,7 +119,8 @@ local AutolobbyConnectionMatrix = Class(Group) {
         for y, connectionRow in connectionMatrix do
             for x, isConnected in connectionRow do
                 ---@type UIAutolobbyConnectionMatrixDot
-                local dot = self.Elements[y][x]
+                local row = self.Elements[self.SlotRows[y]]
+                local dot = row and row[self.SlotRows[x]]
                 if dot and y ~= x then
                     dot:SetConnected(isConnected)
                 end
@@ -127,7 +133,8 @@ local AutolobbyConnectionMatrix = Class(Group) {
     UpdateStatuses = function(self, statuses)
         for k, status in statuses do
             ---@type UIAutolobbyConnectionMatrixDot
-            local dot = self.Elements[k][k]
+            local index = self.SlotRows[k]
+            local dot = index and self.Elements[index][index]
             if dot then
                 dot:SetStatus(status)
             end
@@ -138,7 +145,8 @@ local AutolobbyConnectionMatrix = Class(Group) {
     ---@param id number
     UpdateIsAliveTimestamp = function(self, id)
         ---@type UIAutolobbyConnectionMatrixDot
-        local dot = self.Elements[id][id]
+        local index = self.SlotRows[id]
+        local dot = index and self.Elements[index][index]
         if dot then
             dot:SetIsAliveTimestamp(GetSystemTimeSeconds())
         end
@@ -150,12 +158,21 @@ local AutolobbyConnectionMatrix = Class(Group) {
         if not playerOptions then
             return
         end
+        local slots = {}
+        for slot in pairs(playerOptions) do
+            table.insert(slots, slot)
+        end
+        table.sort(slots)
+        self.SlotRows = {}
+        for index, slot in ipairs(slots) do
+            self.SlotRows[slot] = index
+        end
         for k = 1, self.PlayerCount do
             local label = self.NameLabels[k]
             if not label then
                 break
             end
-            local opts = playerOptions[k]
+            local opts = playerOptions[slots[k]]
             local name = opts and opts.PlayerName or nil
             if name and name ~= "" then
                 label:SetText(name)
