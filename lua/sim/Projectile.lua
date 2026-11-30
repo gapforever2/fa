@@ -318,7 +318,7 @@ Projectile = ClassProjectile(ProjectileMethods, DebugProjectileComponent) {
     --- Called by the engine when the projectile impacts something
     ---@param self Projectile
     ---@param targetType ImpactType
-    ---@param targetEntity Unit | Prop
+    ---@param targetEntity? Unit | Shield | Prop # nil if hitting terrain
     OnImpact = function(self, targetType, targetEntity)
         -- Since collision is checked before impacts are run, collision changes caused by impacts need to be checked by impacts
         -- For example, a shield will first tell every projectile that it can collide with it, and then only afterwards will
@@ -623,7 +623,7 @@ Projectile = ClassProjectile(ProjectileMethods, DebugProjectileComponent) {
     ---@param self Projectile
     ---@param instigator Unit | Projectile # The launcher, and if it doesn't exist, the projectile itself
     ---@param DamageData WeaponDamageTable # passed by the weapon
-    ---@param targetEntity Unit | Prop | nil # nil if hitting terrain
+    ---@param targetEntity? Unit | Shield | Prop # nil if hitting terrain
     ---@param cachedPosition? Vector # A cached position that is passed to prevent table allocations, can not be used in fork threads and / or after a yield statement
     DoDamage = function(self, instigator, DamageData, targetEntity, cachedPosition)
 
@@ -632,6 +632,8 @@ Projectile = ClassProjectile(ProjectileMethods, DebugProjectileComponent) {
 
         local damage = DamageData.DamageAmount
         if damage > 0 then
+            local initialDamage = DamageData.InitialDamageAmount or 0
+            local impactDamage = DamageData.DoTDelayFirstPulse and initialDamage or damage + initialDamage
 
             -- deal damage in a radius
             local radius = DamageData.DamageRadius
@@ -659,7 +661,7 @@ Projectile = ClassProjectile(ProjectileMethods, DebugProjectileComponent) {
                     instigator,
                     cachedPosition,
                     radius,
-                    damage + (DamageData.InitialDamageAmount or 0),
+                    impactDamage,
                     damageType,
                     damageFriendly,
                     damageSelf
@@ -668,8 +670,8 @@ Projectile = ClassProjectile(ProjectileMethods, DebugProjectileComponent) {
                 -- check for and deal damage over time
                 local DoTTime = DamageData.DoTTime
                 if DoTTime > 0 then
-                    -- initial damage pulse was already dealt so subtract 1
-                    local DoTPulses = DamageData.DoTPulses - 1
+                    -- one pulse is consumed by the impact hit, unless DoTDelayFirstPulse defers all pulses
+                    local DoTPulses = DamageData.DoTDelayFirstPulse and DamageData.DoTPulses or DamageData.DoTPulses - 1
                     if DoTPulses >= 1 then
                         ForkThread(
                             AreaDoTThread,
@@ -706,15 +708,15 @@ Projectile = ClassProjectile(ProjectileMethods, DebugProjectileComponent) {
                     instigator,
                     cachedPosition,
                     targetEntity,
-                    damage + (DamageData.InitialDamageAmount or 0),
+                    impactDamage,
                     damageType
                 )
 
                 -- check for and apply damage over time
                 local DoTTime = DamageData.DoTTime
                 if DoTTime > 0 then
-                    -- initial damage pulse was already dealt so subtract 1
-                    local DoTPulses = DamageData.DoTPulses - 1
+                    -- one pulse is consumed by the impact hit, unless DoTDelayFirstPulse defers all pulses
+                    local DoTPulses = DamageData.DoTDelayFirstPulse and DamageData.DoTPulses or DamageData.DoTPulses - 1
                     if DoTPulses >= 1 then
                         ForkThread(
                             UnitDoTThread,

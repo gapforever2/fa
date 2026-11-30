@@ -5780,6 +5780,9 @@ function InitLobbyComm(protocol, localPort, desiredPlayerName, localPlayerUID, n
         for i, v in gameInfo.PlayerOptions do
             if v.Human and v.OwnerID == player then
                 Prefs.SetToCurrentProfile('LoadingFaction', v.Faction)
+                -- Save prefs to disk so that if the game crashes and
+                -- we rejoin (faf-re feature), the correct skin is used
+                SavePreferences()
                 break
             end
         end
@@ -6257,7 +6260,7 @@ function CPUBenchmark()
         if totalTime > countTime then
             --This is necessary in order to make this 'thread' yield so other things can be done.
             countTime = totalTime + .125
-            coroutine.yield(1)
+            WaitFrames(1)
         end
     end
     BenchTime = math.ceil(totalTime * 100)
