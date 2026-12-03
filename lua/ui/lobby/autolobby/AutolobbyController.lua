@@ -409,7 +409,10 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
         local spots = {}
         for key in pairs(gameOptions) do
             if type(key) == 'string' then
-                local spot = tonumber(string.match(key, '^GAFExpectedPlayer(%d+)$'))
+                -- The Lua 5.0 string.match shim returns no values on a miss.
+                -- Bind the result so tonumber always receives one argument.
+                local matchedSpot = string.match(key, '^GAFExpectedPlayer(%d+)$')
+                local spot = tonumber(matchedSpot)
                 if spot then
                     table.insert(spots, spot)
                 end
