@@ -309,6 +309,10 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
         -- retrieve rating
         info.DEV = self:GetCommandLineArgumentNumber("/deviation", 500)
         info.MEAN = self:GetCommandLineArgumentNumber("/mean", 1500)
+        info.Performance = tonumber(self:GetCommandLineArgumentString("/performance", "none"))
+        info.PerformanceGames = self:GetCommandLineArgumentNumber("/performancegames", 0)
+        info.PerformanceMnb = tonumber(self:GetCommandLineArgumentString("/performancemnb", "none"))
+        info.PerformanceMnbGames = self:GetCommandLineArgumentNumber("/performancemnbgames", 0)
         info.NG = self:GetCommandLineArgumentNumber("/numgames", 0)
         info.DIV = self:GetCommandLineArgumentString("/division", "")
         info.SUBDIV = self:GetCommandLineArgumentString("/subdivision", "")
@@ -425,6 +429,8 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
             local teamKey = "GAFExpectedTeam" .. spot
             local colorKey = "GAFExpectedColor" .. spot
             local avatarKey = "GAFExpectedAvatar" .. spot
+            local ratingKey = "GAFExpectedRating" .. spot
+            local performanceKey = "GAFExpectedPerformance" .. spot
             local playerName = gameOptions[playerKey]
 
             if playerName and playerName ~= "" then
@@ -444,6 +450,11 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
                     PlayerColor = color,
                     ArmyColor = color,
                     Avatar = gameOptions[avatarKey] or false,
+                    PL = tonumber(gameOptions[ratingKey]),
+                    Performance = tonumber(gameOptions["GAFExpectedPerformanceStandard" .. spot] or gameOptions[performanceKey]),
+                    PerformanceGames = tonumber(gameOptions["GAFExpectedPerformanceStandardGames" .. spot]) or 0,
+                    PerformanceMnb = tonumber(gameOptions["GAFExpectedPerformanceMnb" .. spot]),
+                    PerformanceMnbGames = tonumber(gameOptions["GAFExpectedPerformanceMnbGames" .. spot]) or 0,
                     Expected = true,
                 }
             end
@@ -453,6 +464,12 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
             gameOptions[teamKey] = nil
             gameOptions[colorKey] = nil
             gameOptions[avatarKey] = nil
+            gameOptions[ratingKey] = nil
+            gameOptions[performanceKey] = nil
+            gameOptions["GAFExpectedPerformanceStandard" .. spot] = nil
+            gameOptions["GAFExpectedPerformanceStandardGames" .. spot] = nil
+            gameOptions["GAFExpectedPerformanceMnb" .. spot] = nil
+            gameOptions["GAFExpectedPerformanceMnbGames" .. spot] = nil
         end
 
         return players
