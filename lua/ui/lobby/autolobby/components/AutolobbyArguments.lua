@@ -51,6 +51,9 @@ AutolobbyArgumentsComponent = ClassSimple {
         ["/mean"] = true,
         ["/performance"] = true,
         ["/performancegames"] = true,
+        ["/performancemnb"] = true,
+        ["/performancemnbgames"] = true,
+        ["/performancemnbmods"] = true,
 
         -- related to divisions
         ["/division"] = true,
