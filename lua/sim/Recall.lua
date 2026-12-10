@@ -167,6 +167,7 @@ local function RecallVotingThread(requestingArmy)
 
     local gametick = GetGameTick()
     local yesVotes = 0
+    local yesVoters = {}
     local noVotes = 0
     local teamSize = 0
     local team = {}
@@ -181,6 +182,7 @@ local function RecallVotingThread(requestingArmy)
             if brain.RecallVote ~= nil then
                 if brain.RecallVote then
                     yesVotes = yesVotes + 1
+                    table.insert(yesVoters, brain.Nickname)
                 else
                     noVotes = noVotes + 1
                 end
@@ -193,7 +195,7 @@ local function RecallVotingThread(requestingArmy)
     -- this function is found in the recall params file, for those looking
     local recallPassed = RecallRequestAccepted(yesVotes, teamSize)
     if focus ~= -1 and IsAlly(focus, requestingArmy) then
-        SyncCloseRecallVote(recallPassed)
+        SyncCloseRecallVote(recallPassed, yesVoters)
         -- the recall UI will handle the announcement in this case
     elseif recallPassed then
         -- in this case though, we need to handle the announcement
@@ -252,7 +254,13 @@ local function ArmyVoteRecall(army, vote, lastVote)
     if focus == -1 or not IsAlly(focus, army) then
         return false -- don't update the recall panel for votes we aren't a part of or for observers
     end
-    SyncRecallVote(vote)
+    local yesVoters = {}
+    for index, ally in ArmyBrains do
+        if ally.RecallVote and IsAlly(army, index) and not ArmyIsCivilian(index) and not ally:IsDefeated() then
+            table.insert(yesVoters, ally.Nickname)
+        end
+    end
+    SyncRecallVote(vote, yesVoters)
     if army == focus then
         SyncCannotRequestRecall("active")
     end
@@ -381,6 +389,7 @@ function ResyncRecallVoting()
     local focus = GetFocusArmy()
     local teamSize = 0
     local yes, no = 0, 0
+    local yesVoters = {}
     local votingThreadBrain
     local retainBlocks = false
     for index, brain in ArmyBrains do
@@ -401,6 +410,7 @@ function ResyncRecallVoting()
             if brain.RecallVote ~= nil then
                 if brain.RecallVote then
                     yes = yes + 1
+                    table.insert(yesVoters, brain.Nickname)
                 else
                     no = no + 1
                 end
@@ -423,6 +433,7 @@ function ResyncRecallVoting()
             Open = VoteTime * 0.1, -- convert ticks to seconds
             Blocks = teamSize,
             Yes = yes,
+            YesVoters = yesVoters,
             No = no,
             CanVote = focusBrain.RecallVote == nil and not focusBrain:IsDefeated(),
         }
@@ -436,8 +447,11 @@ function SyncCannotRequestRecall(reason)
 end
 
 ---@param result boolean
-function SyncCloseRecallVote(result)
-    GetRecallSyncTable().Close = result
+---@param yesVoters string[]
+function SyncCloseRecallVote(result, yesVoters)
+    local sync = GetRecallSyncTable()
+    sync.Close = result
+    sync.YesVoters = yesVoters
 end
 
 function SyncCancelRecallVote()
@@ -445,8 +459,13 @@ function SyncCancelRecallVote()
 end
 
 ---@param vote boolean
-function SyncRecallVote(vote)
+---@param yesVoters string[]
+function SyncRecallVote(vote, yesVoters)
     local sync = GetRecallSyncTable()
+    -- The last vote can resume the voting thread, which writes the result before this delta.
+    if sync.Close == nil then
+        sync.YesVoters = yesVoters
+    end
     if vote then
         sync.Yes = (sync.Yes or 0) + 1
     else
