@@ -13,6 +13,7 @@ local Group = import("/lua/maui/group.lua").Group
 
 local Lazyvar = import("/lua/lazyvar.lua").Create
 local Layouter = LayoutHelpers.ReusedLayoutFor
+local WrapText = import("/lua/maui/text.lua").WrapText
 
 
 -- seconds to see recall voting results
@@ -40,7 +41,7 @@ function SetLayout()
             -- can be hidden, I figured it was easier to do it all in one place here.
             local panel = panel
             local Scale = LayoutHelpers.ScaleNumber
-            local height = Scale(-4) + panel.label.Height() + Scale(5) + panel.votes.Height()
+            local height = Scale(-4) + panel.label.Height() + Scale(5) + panel.votes.Height() + panel.yesVoters.Height()
             -- make sure these register as a dependency
             local voteHeight = panel.buttonYes.Height()
             local progHeight = panel.progressBarBG.Height()
@@ -71,6 +72,7 @@ end
 ---@field Open number # Duration of the recall vote in seconds
 ---@field Blocks number? # number of voters. `nil` if the block count does not need to be updated, due to the edge case of a 2 player team where neither player has voted due to the vote requester's defeat
 ---@field Yes number # number of Yes votes
+---@field YesVoters string[]? # nicknames of allied players whose Yes votes count
 ---@field No number # number of No votes
 ---@field CanVote boolean # Whether or not the focused army has voted or is defeated
 ---@field Cancel true?
@@ -88,6 +90,9 @@ function RequestHandler(data)
     local yes, no = data.Yes, data.No
     if yes or no then
         panel:AddVotes(yes, no)
+    end
+    if data.YesVoters then
+        panel:SetYesVoters(data.YesVoters)
     end
     if data.Close ~= nil then
         panel:CloseVote(data.Close)
@@ -107,6 +112,10 @@ RecallPanel = ClassUI(NinePatch.NinePatch) {
         self.collapseArrow = UIUtil.CreateCollapseArrow(parent, "t")
         self.label = UIUtil.CreateText(self, "<LOC diplomacy_0018>Ready for recall", 18, UIUtil.bodyFont, true)
         self.votes = Group(self)
+        self.yesVoters = Group(self)
+        self.yesVoters.Height:Set(0)
+        self.yesVoterLines = { UIUtil.CreateText(self.yesVoters, "", 14, UIUtil.bodyFont, true) }
+        self.yesVoterLines[1]:Hide()
         self.buttonYes = UIUtil.CreateButtonStd(self, "/widgets02/small", "<LOC diplomacy_0016>Yes", 16)
         self.buttonNo = UIUtil.CreateButtonStd(self, "/widgets02/small", "<LOC diplomacy_0017>No", 16)
         self.progressBarBG = UIUtil.CreateBitmapColor(self, "Gray")
@@ -146,14 +155,20 @@ RecallPanel = ClassUI(NinePatch.NinePatch) {
             end)
             :End()
 
+        local yesVoters = Layouter(self.yesVoters)
+            :AnchorToBottom(votes)
+            :Left(votes.Left)
+            :Right(votes.Right)
+            :End()
+
         local buttonYes = Layouter(self.buttonYes)
             :AtLeftIn(self, 8)
-            :AnchorToBottom(votes, 5)
+            :AnchorToBottom(yesVoters, 5)
             :End()
 
         local buttonNo = Layouter(self.buttonNo)
             :AtRightIn(self, 8)
-            :AnchorToBottom(votes, 5)
+            :AnchorToBottom(yesVoters, 5)
             :End()
 
         local progressBarBG = Layouter(self.progressBarBG)
@@ -224,6 +239,44 @@ RecallPanel = ClassUI(NinePatch.NinePatch) {
                 votes[i].cast = nil
                 SetTextures(votes[i], "/game/recall-panel/recall-vote")
             end
+        end
+    end,
+
+    SetYesVoters = function(self, names)
+        local area = self.yesVoters
+        local lines = self.yesVoterLines
+        local first = lines[1]
+        area.Height:Set(0)
+        for index = table.getn(lines), 2, -1 do
+            lines[index]:Destroy()
+            lines[index] = nil
+        end
+        if table.getn(names) == 0 then
+            first:Hide()
+            return
+        end
+
+        local summary = string.format(LOC("<LOC gaf_recall_yes_voters>Voted yes: %s"), table.concat(names, ", "))
+        local wrapped = WrapText(summary, area.Width(), function(text) return first:GetStringAdvance(text) end)
+        local last
+        for index, text in ipairs(wrapped) do
+            local line = lines[index] or UIUtil.CreateText(area, "", 14, UIUtil.bodyFont, true)
+            line:SetClipToWidth(true)
+            line:DisableHitTest()
+            local layout = Layouter(line):Left(area.Left):Right(area.Right)
+            if last then
+                layout:AnchorToBottom(last)
+            else
+                layout:AtTopIn(area, 4)
+            end
+            layout:End()
+            line:SetText(text)
+            line:Show()
+            lines[index] = line
+            last = line
+        end
+        if last then
+            area.Height:Set(function() return last.Bottom() - area.Top() end)
         end
     end,
 
@@ -307,6 +360,7 @@ RecallPanel = ClassUI(NinePatch.NinePatch) {
         self.startTime:Set(startingTime or GetGameTimeSeconds())
         self:SetCanVote(canVote)
         self:LayoutBlocks(blocks) -- can depend on `canVote`, so put after it
+        self:SetYesVoters({})
         self.collapseArrow:Enable()
         self.collapseArrow:Show()
         self.collapseArrow:SetCheck(false)
