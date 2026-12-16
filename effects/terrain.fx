@@ -972,7 +972,8 @@ float4 TerrainAlbedoXP( VS_OUTPUT pixel) : COLOR
 
     float dotSunNormal = dot(SunDirection,normal);
 
-    float shadow = tex2D(ShadowSampler,pixel.mShadow.xy).g;
+    // With shadows disabled the engine may leave the shadow map unbound.
+    float shadow = (ShadowsEnabled == 1) ? tex2D(ShadowSampler,pixel.mShadow.xy).g : 1.0f;
     float3 light = SunColor*saturate(dotSunNormal)*shadow + SunAmbience;
     light = LightingMultiplier*light + ShadowFillColor*(1-light);
     albedo.rgb = light * ( albedo.rgb + specular.rgb );
@@ -1382,7 +1383,7 @@ float4 DecalAlbedoXP( VS_OUTPUT inV, uniform bool inShadows) : COLOR
 
     float dotSunNormal = dot(SunDirection,normal);
 
-    float  shadow = tex2D(ShadowSampler,inV.mShadow.xy).g;
+    float shadow = (ShadowsEnabled == 1) ? tex2D(ShadowSampler,inV.mShadow.xy).g : 1.0f;
     float3 light = SunColor*saturate(dotSunNormal)*shadow + SunAmbience;
     light = LightingMultiplier*light + ShadowFillColor*(1-light);
     albedo.rgb = light * ( albedo.rgb + specular.rgb );
@@ -2475,7 +2476,7 @@ float4 Terrain001AlbedoPS ( VS_OUTPUT inV, uniform bool halfRange ) : COLOR
     albedo = lerp(albedo, lowerAlbedo, lowerAlbedo.w);
 
     // compute the shadows, combining the baked and dynamic shadows
-    float shadow = tex2D(ShadowSampler, inV.mShadow.xy).g; 
+    float shadow = (ShadowsEnabled == 1) ? tex2D(ShadowSampler, inV.mShadow.xy).g : 1.0f;
     shadow = shadow * terrainShadow;
 
     // normalize the pre-computed normal
