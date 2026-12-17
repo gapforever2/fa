@@ -23,9 +23,6 @@
 local Utils = import("/lua/system/utils.lua")
 local MapUtil = import("/lua/ui/maputil.lua")
 local GameColors = import("/lua/gamecolors.lua")
--- Rating defaults (single place to tweak, can be overridden by defining globals in init).
-local NEW_PLAYER_GAMES_THRESHOLD = rawget(_G, 'NEW_PLAYER_GAMES_THRESHOLD') or 10
-local NEW_PLAYER_DISPLAY_RATING = rawget(_G, 'NEW_PLAYER_DISPLAY_RATING') or 100
 
 --- Decodes the server's ASCII-safe UTF-8 roster representation. Command-line
 --- parsing is allowed to alter backslashes, therefore the payload is plain hex.
@@ -313,10 +310,6 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
         info.DIV = self:GetCommandLineArgumentString("/division", "")
         info.SUBDIV = self:GetCommandLineArgumentString("/subdivision", "")
         info.PL = math.floor(info.MEAN - 3 * info.DEV)
-        -- For new / low-games players force a minimal visible rating in lobby
-        if type(info.NG) == 'number' and info.NG < NEW_PLAYER_GAMES_THRESHOLD then
-            info.PL = NEW_PLAYER_DISPLAY_RATING
-        end
         info.PlayerClan = self:GetCommandLineArgumentString("/clan", "")
         if self.IsGafAutohost then
             local avatar = self:GetCommandLineArgumentString("/avatarurl", "")
@@ -554,12 +547,7 @@ AutolobbyCommunications = Class(MohoLobbyMethods, AutolobbyServerCommunicationsC
 
         for slot, options in pairs(playerOptions) do
             if options.Human then
-                -- For new / low-games players force a minimal visible rating in lobby
-                if type(options.NG) == 'number' and options.NG < NEW_PLAYER_GAMES_THRESHOLD then
-                    allRatings[options.PlayerName] = NEW_PLAYER_DISPLAY_RATING
-                else
-                    allRatings[options.PlayerName] = options.PL or 0
-                end
+                allRatings[options.PlayerName] = options.PL or 0
             end
         end
 
