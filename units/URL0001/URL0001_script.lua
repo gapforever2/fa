@@ -689,6 +689,19 @@ URL0001 = ClassUnit(ACUUnit, CCommandUnit) {
     },
 
     ---@param self URL0001
+    ShowEnhancementBones = function(self)
+        ACUUnit.ShowEnhancementBones(self)
+
+        -- Chest plates are listed as HideBones on MLG/NTT enhancements, so the base
+        -- ShowEnhancementBones() hides them even when no RCH upgrade is installed.
+        -- Restore default visibility unless a chest-replacing upgrade is active.
+        if not (self:HasEnhancement('MicrowaveLaserGeneratorCybran') or self:HasEnhancement('NaniteTorpedoTubeCybran')) then
+            self:ShowBone('Chest_Right', true)
+            self:ShowBone('Chest_Left', true)
+        end
+    end,
+
+    ---@param self URL0001
     ---@param intel? IntelType
     OnIntelEnabled = function(self, intel)
         ACUUnit.OnIntelEnabled(self, intel)
