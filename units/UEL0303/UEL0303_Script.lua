@@ -12,9 +12,10 @@ local TerranWeaponFile = import("/lua/terranweapons.lua")
 local TWalkingLandUnit = import("/lua/terranunits.lua").TWalkingLandUnit
 local TDFHeavyPlasmaCannonWeapon = TerranWeaponFile.TDFHeavyPlasmaCannonWeapon
 local TSAMLauncher = TerranWeaponFile.TSAMLauncher
-local utilities = import("/lua/utilities.lua")
 
 local MissileTargetCategories = categories.LAND * categories.MOBILE
+local Attack = 10
+local FormAttack = 11
 
 ---@class UEL0303MissileLauncher : TSAMLauncher
 UEL0303MissileLauncher = ClassWeapon(TSAMLauncher) {
@@ -28,8 +29,10 @@ UEL0303MissileLauncher = ClassWeapon(TSAMLauncher) {
         local unit = self.unit
         local bp = self.Blueprint
         local rackSpacing = rateOfFire
-        local rackFireTime = (bp.MuzzleSalvoSize - 1) * (bp.MuzzleSalvoDelay or 0)
-        local cycleTime = (self.NumRackBones - 1) * rackSpacing + rackFireTime + bp.RackSalvoReloadTime
+        local rackFireTime = bp.MuzzleSalvoSize * (bp.MuzzleSalvoDelay or 0)
+        -- The engine starts the next column on the first firing tick after reload.
+        local reloadIntervals = math.ceil((rackFireTime + bp.RackSalvoReloadTime) / rackSpacing)
+        local cycleTime = (self.NumRackBones - 1 + reloadIntervals) * rackSpacing
         local clockTime = math.round(10 * cycleTime)
         local totalTime = clockTime
         while clockTime >= 0 and
@@ -41,58 +44,100 @@ UEL0303MissileLauncher = ClassWeapon(TSAMLauncher) {
         end
     end,
 
-    ---@param self UEL0303MissileLauncher
-    ---@param muzzle Bone
-    CreateProjectileAtMuzzle = function(self, muzzle)
-        local proj = TSAMLauncher.CreateProjectileAtMuzzle(self, muzzle)
-        if proj and not proj:BeenDestroyed() then
-            local target = self:GetNextMissileTarget()
-            if target then
-                proj.OriginalTarget = target
-                proj:SetNewTarget(target)
+    -- Keep the ground order for the entire column, even if the weapon acquires
+    -- an entity between launches. The next column starts with a fresh order.
+    CreateProjectileForWeapon = function(self, muzzle)
+        local current = self:GetCurrentTarget()
+        if self.CurrentSalvoNumber == 1 then
+            self.GroundSalvoPosition = nil
+            -- The secondary weapon can already have an auto-target even while
+            -- the unit is executing an explicit attack-ground command.
+            local order = self.unit:GetCommandQueue()[1]
+            if order and (order.commandType == Attack or order.commandType == FormAttack) and not order.target then
+                self.GroundSalvoPosition = Vector(order.x, order.y, order.z)
+            elseif not current or not (current.IsUnit or current.GetSource) then
+                self.GroundSalvoPosition = self:GetCurrentTargetPos()
             end
         end
+
+        local ground = self.GroundSalvoPosition
+        local target
+        if ground then
+            local x, _, z = self.unit:GetPositionXYZ()
+            local distanceSq = VDist2Sq(x, z, ground[1], ground[3])
+            local bp = self.Blueprint
+            if distanceSq < bp.MinRadius * bp.MinRadius or distanceSq > bp.MaxRadius * bp.MaxRadius then
+                return nil
+            end
+        else
+            target = self:GetNextMissileTarget(current)
+            if not target then
+                return nil
+            end
+        end
+
+        local proj = self:CreateProjectile(muzzle)
+        if not proj or proj:BeenDestroyed() then
+            return nil
+        end
+        proj.CreatedByWeapon = self
+        proj:PassMetaDamage(self:GetDamageTable())
+        if ground then
+            proj:SetNewTargetGround(ground)
+        else
+            proj.OriginalTarget = target
+            proj:SetNewTarget(target)
+            self.MissileTargetLastShot[target.EntityId] = GetGameTick()
+        end
+        proj:StartFlight(muzzle)
         return proj
     end,
 
-    ---@param self UEL0303MissileLauncher
-    ---@return Unit|nil
-    GetNextMissileTarget = function(self)
+    -- Filter and select in one pass. Stop at the first unassigned enemy,
+    -- otherwise use the one least recently targeted by this Titan.
+    GetNextMissileTarget = function(self, current)
         local unit = self.unit
-        if not unit or unit.Dead then
-            return nil
-        end
-
         local bp = self.Blueprint
-        local targets = utilities.GetTrueEnemyUnitsInSphere(unit, unit:GetPosition(), bp.MaxRadius, MissileTargetCategories)
-        if not targets or table.empty(targets) then
-            local current = self:GetCurrentTarget()
-            if current and not current.Dead then
-                return current
-            end
-            return nil
-        end
-
-        -- pick the target that was hit least recently so consecutive missiles spread over the group
+        local x, _, z = unit:GetPositionXYZ()
+        local radius = bp.MaxRadius
+        local maxSq = radius * radius
+        local minSq = bp.MinRadius * bp.MinRadius
         local lastShot = self.MissileTargetLastShot or {}
-        local now = GetGameTick()
-        local chosen
-        local chosenLast
-        for _, target in targets do
-            if not target.Dead then
-                local last = lastShot[target.EntityId] or -10000
-                if not chosen or last < chosenLast then
-                    chosen = target
-                    chosenLast = last
+        self.MissileTargetLastShot = lastShot
+        local chosen, oldest
+        local targets = GetUnitsInRect(x - radius, z - radius, x + radius, z + radius)
+        if targets then
+            for _, target in targets do
+                local last = lastShot[target.EntityId]
+                if (not last or not oldest or last < oldest) and not target.Dead
+                    and target.Army ~= unit.Army and not IsAlly(unit.Army, target.Army)
+                    and EntityCategoryContains(MissileTargetCategories, target) then
+                    local tx, _, tz = target:GetPositionXYZ()
+                    local distanceSq = VDist2Sq(x, z, tx, tz)
+                    if distanceSq >= minSq and distanceSq <= maxSq then
+                        if not last then
+                            return target
+                        end
+                        chosen, oldest = target, last
+                    end
                 end
             end
         end
-
         if chosen then
-            lastShot[chosen.EntityId] = now
-            self.MissileTargetLastShot = lastShot
+            return chosen
         end
-        return chosen
+
+        -- Keep the weapon's ordinary target (e.g. a building) as a fallback.
+        if current and current.GetSource then
+            current = current:GetSource()
+        end
+        if current and current.IsUnit and not current.Dead and not IsAlly(unit.Army, current.Army) then
+            local tx, _, tz = current:GetPositionXYZ()
+            local distanceSq = VDist2Sq(x, z, tx, tz)
+            if distanceSq >= minSq and distanceSq <= maxSq then
+                return current
+            end
+        end
     end,
 }
 

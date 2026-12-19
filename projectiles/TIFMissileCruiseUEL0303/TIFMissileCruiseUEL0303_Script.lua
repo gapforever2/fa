@@ -1,5 +1,8 @@
 local TMissileCruiseProjectile = import("/lua/terranprojectiles.lua").TMissileCruiseProjectile
+local SingleBeamProjectile = import("/lua/sim/defaultprojectiles.lua").SingleBeamProjectile
 local EffectTemplate = import("/lua/effecttemplates.lua")
+local Buff = import("/lua/sim/buff.lua")
+local utilities = import("/lua/utilities.lua")
 
 local DebuffDurationTicks = 150
 local DebuffSplashRadius = 6
@@ -14,7 +17,6 @@ local function EntropyMult(stacks)
 end
 
 local function StartEntropyWatchdog(target)
-    local Buff = import("/lua/sim/buff.lua")
     target.Trash:Add(ForkThread(function()
         while not target.Dead and target.UEL0303EntropyActive do
             WaitTicks(5)
@@ -47,7 +49,6 @@ local function StartEntropyWatchdog(target)
 end
 
 local function ApplyEntropyDebuff(target)
-    local Buff = import("/lua/sim/buff.lua")
     if not target.Dead then
         if not target.UEL0303EntropyActive then
             target.UEL0303EntropyActive = true
@@ -60,8 +61,11 @@ local function ApplyEntropyDebuff(target)
         else
             expires[1] = GetGameTick() + DebuffDurationTicks
         end
-        target.UEL0303EntropyMult = EntropyMult(table.getn(expires))
-        Buff.RecalculateRegenWithEntropy(target)
+        local mult = EntropyMult(table.getn(expires))
+        if target.UEL0303EntropyMult ~= mult then
+            target.UEL0303EntropyMult = mult
+            Buff.RecalculateRegenWithEntropy(target)
+        end
     end
 end
 
@@ -93,37 +97,46 @@ TIFMissileCruiseUEL0303 = ClassProjectile(TMissileCruiseProjectile) {
     FxWaterHitScale = 0.5,
     FxOnKilledScale = 0.5,
 
-    MovementThread = function(self, skipLaunchSequence)
-        LOG('UEL0303_MISSILE: MovementThread RUNNING')
-        if not skipLaunchSequence then
-            WaitTicks(1)
-            local target = self.Target
-            if target and not target.Dead then
-                local pos = self:GetPosition()
-                local tpos = target:GetPosition()
-                local dx = tpos[1] - pos[1]
-                local dy = tpos[2] - pos[2]
-                local dz = tpos[3] - pos[3]
-                local horiz = math.sqrt(dx * dx + dz * dz)
-                local aimY = dy + horiz * 0.45
-                local len = math.sqrt(dx * dx + aimY * aimY + dz * dz)
-                if len > 0 then
-                    self:SetVelocity(dx / len * 20, aimY / len * 20, dz / len * 20)
-                end
-            end
-            self:TrackTarget(false)
-            WaitTicks(4)
-            self:SetTurnRate(360)
-            self:TrackTarget(true)
-            WaitTicks(8)
-        end
+    -- Use the same launch path as a Wagner rocket. The cruise missile parent
+    -- would add a large interception sphere and start its own movement thread.
+    OnCreate = SingleBeamProjectile.OnCreate,
+
+    OnCollisionCheck = function(self, other)
+        return false
+    end,
+
+    OnCollisionCheckWeapon = function(self, weapon)
+        return false
+    end,
+
+    OnDamage = function(self, instigator, amount, vector, damageType)
+        -- Area damage must not intercept this projectile either.
+    end,
+
+    OnLostTarget = function(self)
+        -- Never inherit a later order from the launcher.
+    end,
+
+    -- The weapon has assigned its target, but the rocket must leave the tube
+    -- along its actual animated axis before the guidance system can steer.
+    StartFlight = function(self, muzzle)
+        self:TrackTarget(false)
+        local dx, dy, dz = self.Launcher:GetBoneDirection(muzzle)
+        local speed = self.Blueprint.Physics.InitialSpeed
+        self:SetVelocity(dx * speed, dy * speed, dz * speed)
+        self.Trash:Add(ForkThread(self.EnableHoming, self))
+    end,
+
+    EnableHoming = function(self)
+        -- WaitTicks resumes before the physics step, leaving two straight steps.
+        WaitTicks(3)
+        self:TrackTarget(true)
+        self:SetAcceleration(48)
+        WaitTicks(1)
+        self:SetTurnRate(540)
     end,
 
     OnImpact = function(self, targetType, targetEntity)
-        LOG('UEL0303_MISSILE: IMPACT type=' .. tostring(targetType))
-        local Buff = import("/lua/sim/buff.lua")
-        local utilities = import("/lua/utilities.lua")
-
         if targetEntity and not targetEntity.Dead and EntityCategoryContains(categories.LAND, targetEntity) then
             ApplyEntropyDebuff(targetEntity)
         end
