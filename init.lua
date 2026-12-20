@@ -577,8 +577,9 @@ end
 -- @param path The root folder for the maps and mods
 local function LoadVaultContent(path)
     -- load in additional things, like sounds and 
-    MountMapContent(path .. '/maps')
-    MountModContent(path .. '/mods')
+    -- gap-engine-paths-v1: optional per-launch overrides. Keep the normal validation and extra mounts.
+    MountMapContent(GafMapsDir or (path .. '/maps'))
+    MountModContent(GafModsDir or (path .. '/mods'))
 end
 
 -- END OF COPY --
